@@ -19,3 +19,10 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: pytest -q
+
+  sandbox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: make sandbox
+      - run: docker run --rm --user 1001:1001 -e HOME=/tmp agent-eval-sandbox claude --version

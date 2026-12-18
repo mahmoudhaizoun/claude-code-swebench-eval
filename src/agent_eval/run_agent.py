@@ -10,13 +10,16 @@ For every task the script:
 Finished tasks are skipped, so the script can be stopped and resumed. A run where
 Claude Code itself errors out and leaves no patch is not saved, so it is retried.
 
-Claude Code gets unrestricted Bash here. Run this in a throwaway VM or container.
+Claude Code runs in a throwaway Docker container (see ``Dockerfile``) that can only see
+the task's checkout. ``--no-sandbox`` gives it unrestricted Bash on this machine, so only
+use that inside a VM you can delete.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -80,7 +83,43 @@ def collect_patch(workdir: Path, base_commit: str, exclude_tests: bool = True) -
     return git(["diff", "--cached", base_commit, "--", *keep], workdir)
 
 
-def run_claude(prompt: str, workdir: Path, model: str | None, timeout: int) -> dict:
+def save_git(workdir: Path) -> Path:
+    saved = workdir.with_name(workdir.name + ".git")
+    if saved.exists():
+        shutil.rmtree(saved)
+    shutil.copytree(workdir / ".git", saved)
+    return saved
+
+
+def restore_git(workdir: Path, saved: Path) -> None:
+    """Put back the original ``.git``.
+
+    The agent can write to it, and settings such as ``core.fsmonitor`` would make the
+    ``git add`` in ``collect_patch`` run the agent's commands outside the sandbox.
+    """
+    dot_git = workdir / ".git"
+    if dot_git.is_symlink() or dot_git.is_file():
+        dot_git.unlink()
+    elif dot_git.exists():
+        shutil.rmtree(dot_git)
+    shutil.move(saved, dot_git)
+
+
+def sandbox_prefix(workdir: Path, image: str, name: str) -> list[str]:
+    """``docker run`` prefix: mounts only the checkout and passes only the API key."""
+    return [
+        "docker", "run", "--rm", "--name", name,
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--user", f"{os.getuid()}:{os.getgid()}",
+        "-v", f"{workdir.resolve()}:/work", "-w", "/work",
+        "-e", "ANTHROPIC_API_KEY", "-e", "HOME=/tmp",
+        image,
+    ]
+
+
+def run_claude(
+    prompt: str, workdir: Path, model: str | None, timeout: int, image: str | None
+) -> dict:
     cmd = [
         "claude", "-p", prompt,
         "--output-format", "json",
@@ -89,6 +128,9 @@ def run_claude(prompt: str, workdir: Path, model: str | None, timeout: int) -> d
     ]
     if model:
         cmd += ["--model", model]
+    container = f"agent-eval-{workdir.name}"
+    if image:
+        cmd = sandbox_prefix(workdir, image, container) + cmd
     start = time.monotonic()
     try:
         proc = subprocess.run(
@@ -97,6 +139,8 @@ def run_claude(prompt: str, workdir: Path, model: str | None, timeout: int) -> d
         status = "ok" if proc.returncode == 0 else f"exit_{proc.returncode}"
         out = proc.stdout
     except subprocess.TimeoutExpired as e:
+        if image:  # stopping the docker client does not stop the container
+            subprocess.run(["docker", "kill", container], capture_output=True, check=False)
         status, out = "timeout", e.stdout
     meta = {"status": status, "wall_seconds": round(time.monotonic() - start, 1)}
     try:
@@ -110,9 +154,10 @@ def run_claude(prompt: str, workdir: Path, model: str | None, timeout: int) -> d
     return meta
 
 
-def claude_version() -> str:
+def claude_version(image: str | None) -> str:
+    prefix = ["docker", "run", "--rm", image] if image else []
     return subprocess.run(
-        ["claude", "--version"], check=True, capture_output=True, text=True
+        [*prefix, "claude", "--version"], check=True, capture_output=True, text=True
     ).stdout.strip()
 
 
@@ -136,14 +181,21 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--model", default=None, help="Claude model id; default is Claude Code's")
     p.add_argument("--label", default="claude-code", help="model_name_or_path in predictions")
     p.add_argument("--timeout", type=int, default=1800, help="seconds per task")
+    p.add_argument("--image", default="agent-eval-sandbox", help="Docker image for the agent")
+    p.add_argument("--no-sandbox", action="store_true",
+                   help="run directly on this machine (only inside a throwaway VM)")
     args = p.parse_args(argv)
 
+    image = None if args.no_sandbox else args.image
+    if image and not os.environ.get("ANTHROPIC_API_KEY"):
+        p.error("set ANTHROPIC_API_KEY; the sandbox cannot use your Claude Code login")
+    args.out_dir.mkdir(parents=True, exist_ok=True)
     preds_path = args.out_dir / "predictions.jsonl"
     runs_path = args.out_dir / "runs.jsonl"
     done = load_done(preds_path)
     tasks = [json.loads(line) for line in args.tasks.read_text().splitlines() if line]
 
-    version = claude_version()
+    version = claude_version(image)
     for i, task in enumerate(tasks, 1):
         iid = task["instance_id"]
         if iid in done:
@@ -152,12 +204,19 @@ def main(argv: list[str] | None = None) -> None:
         print(f"[{i}/{len(tasks)}] {iid}: running")
         wd = args.work / iid
         prepare_checkout(task, args.work / "_cache", wd)
-        meta = run_claude(PROMPT.format(**task), wd, args.model, args.timeout)
+        saved = save_git(wd)
+        meta = run_claude(PROMPT.format(**task), wd, args.model, args.timeout, image)
+        restore_git(wd, saved)
         patch = collect_patch(wd, task["base_commit"])
         if should_retry(meta, patch):
             print(f"    Claude Code failed ({meta['status']}), not saved; rerun to retry")
             continue
-        meta.update(instance_id=iid, claude_version=version, patch_lines=patch.count("\n"))
+        meta.update(
+            instance_id=iid,
+            claude_version=version,
+            sandboxed=image is not None,
+            patch_lines=patch.count("\n"),
+        )
         with preds_path.open("a") as f:
             f.write(json.dumps(
                 {"instance_id": iid, "model_name_or_path": args.label, "model_patch": patch}

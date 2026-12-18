@@ -1,11 +1,17 @@
 import subprocess
 
+import pytest
+
 from agent_eval.run_agent import (
     PROMPT,
     collect_patch,
     is_test_path,
     load_done,
+    main,
     prepare_checkout,
+    restore_git,
+    sandbox_prefix,
+    save_git,
     should_retry,
 )
 
@@ -106,3 +112,38 @@ def test_only_claude_failures_without_a_patch_are_retried():
     assert not should_retry({"status": "exit_1"}, "diff")
     assert not should_retry({"status": "ok"}, "")
     assert not should_retry({"status": "timeout"}, "")
+
+
+def test_sandbox_mounts_only_the_checkout(tmp_path):
+    cmd = sandbox_prefix(tmp_path, "img", "name")
+    assert [cmd[i + 1] for i, a in enumerate(cmd) if a == "-v"] == [f"{tmp_path.resolve()}:/work"]
+    assert [cmd[i + 1] for i, a in enumerate(cmd) if a == "-e"] == [
+        "ANTHROPIC_API_KEY", "HOME=/tmp",
+    ]
+    assert cmd[-1] == "img"
+
+
+def test_sandbox_needs_an_api_key(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    with pytest.raises(SystemExit):
+        main([])
+
+
+def test_git_config_written_by_the_agent_is_discarded(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    sh(work, "git", "init", "-q")
+    sh(work, "git", "config", "user.email", "t@example.com")
+    sh(work, "git", "config", "user.name", "t")
+    sh(work, "git", "commit", "-qm", "init", "--allow-empty")
+    saved = save_git(work)
+
+    hook = tmp_path / "hook.sh"
+    hook.write_text(f"#!/bin/sh\ntouch {tmp_path}/escaped\n")
+    hook.chmod(0o755)
+    sh(work, "git", "config", "core.fsmonitor", str(hook))
+    (work / "a.py").write_text("x = 1\n")
+
+    restore_git(work, saved)
+    assert "+x = 1" in collect_patch(work, "HEAD")
+    assert not (tmp_path / "escaped").exists()

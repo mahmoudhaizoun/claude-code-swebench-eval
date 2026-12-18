@@ -29,17 +29,14 @@ there are no results to report.
 
 ## Running it
 
-> **Use a throwaway VM or container with no personal logins on it.** `make run` gives Claude
-> Code unrestricted Bash and feeds it text from public GitHub issues. A malicious issue could
-> get it to run commands on your machine.
-
-You need Python 3.10+, Claude Code (signed in), Docker with about 120 GB free, and preferably an
+You need Python 3.10+, an Anthropic API key, Docker with about 120 GB free, and preferably an
 x86_64 machine. SWE-bench support for arm64 is experimental.
 
 ```bash
+export ANTHROPIC_API_KEY=...
 make install        # pip install -e ".[run,dev]"
 make select N=20    # writes results/tasks.jsonl
-make run            # runs Claude Code on each task, can be resumed
+make run            # builds the sandbox, runs Claude Code on each task, can be resumed
 make grade          # SWE-bench grading in Docker
 make report         # writes results/RESULTS.md
 ```
@@ -49,6 +46,15 @@ To change the model or the time limit, call the runner directly:
 
 `swebench` is pinned to 5.0.2 because that release moved the grading report, and `make report`
 depends on the new path.
+
+### Safety
+
+The agent reads text from public GitHub issues and can run shell commands, so a malicious issue
+could try to turn it against you. `run_agent` starts it in a Docker container that sees only the
+task's checkout, not your files, SSH keys or GitHub login. The container does have network
+access and your API key, so use a key with a low spending limit.
+
+`--no-sandbox` skips the container. Only use it inside a VM you can delete.
 
 ## Failure categories
 
@@ -66,7 +72,9 @@ depends on the new path.
 - 20 tasks gives a rough estimate. One task is worth five percentage points.
 - The issues and their fixes are public, so the model may have seen them in training.
 - The agent has network access and could look a fix up online. The runner doesn't check for that.
-- Claude Code loads the user's own settings and `CLAUDE.md`, which can change results. A clean
-  VM avoids this too.
+- With `--no-sandbox`, Claude Code loads your own settings and `CLAUDE.md`, which can change
+  results.
+- The sandbox has Python 3.12 and none of the projects' dependencies, so the agent often can't
+  run their test suites before handing in a patch.
 - Results depend on the model and the Claude Code version. Both are saved for each task in
   `results/runs.jsonl`.
