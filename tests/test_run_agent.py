@@ -1,6 +1,13 @@
 import subprocess
 
-from agent_eval.run_agent import PROMPT, collect_patch, is_test_path, load_done
+from agent_eval.run_agent import (
+    PROMPT,
+    collect_patch,
+    is_test_path,
+    load_done,
+    prepare_checkout,
+    should_retry,
+)
 
 
 def sh(cwd, *args):
@@ -57,3 +64,45 @@ def test_load_done(tmp_path):
     assert load_done(p) == set()
     p.write_text('{"instance_id": "a"}\n{"instance_id": "b"}\n')
     assert load_done(p) == {"a", "b"}
+
+
+def test_checkout_hides_the_later_fix(tmp_path):
+    mirror = tmp_path / "cache" / "o__r"
+    mirror.mkdir(parents=True)
+    sh(mirror, "git", "init", "-q")
+    sh(mirror, "git", "config", "user.email", "t@example.com")
+    sh(mirror, "git", "config", "user.name", "t")
+    shas = []
+    for text in ("bug\n", "fixed\n"):
+        (mirror / "a.py").write_text(text)
+        sh(mirror, "git", "add", "-A")
+        sh(mirror, "git", "commit", "-qm", text.strip())
+        shas.append(subprocess.run(["git", "rev-parse", "HEAD"], cwd=mirror,
+                                   capture_output=True, text=True, check=True).stdout.strip())
+    base, fix = shas
+
+    work = tmp_path / "work"
+    prepare_checkout({"repo": "o/r", "base_commit": base}, tmp_path / "cache", work)
+
+    assert (work / "a.py").read_text() == "bug\n"
+    assert subprocess.run(["git", "cat-file", "-e", fix], cwd=work,
+                          capture_output=True, check=False).returncode != 0
+    (work / "a.py").write_text("patched\n")
+    assert "+patched" in collect_patch(work, base)
+
+
+def test_collect_patch_handles_spaces_in_names(tmp_path):
+    sh(tmp_path, "git", "init", "-q")
+    sh(tmp_path, "git", "config", "user.email", "t@example.com")
+    sh(tmp_path, "git", "config", "user.name", "t")
+    sh(tmp_path, "git", "commit", "-qm", "init", "--allow-empty")
+    (tmp_path / "my file.py").write_text("z = 1\n")
+    assert "+z = 1" in collect_patch(tmp_path, "HEAD")
+
+
+def test_only_claude_failures_without_a_patch_are_retried():
+    assert should_retry({"status": "exit_1"}, "")
+    assert should_retry({"status": "ok", "is_error": True}, "")
+    assert not should_retry({"status": "exit_1"}, "diff")
+    assert not should_retry({"status": "ok"}, "")
+    assert not should_retry({"status": "timeout"}, "")

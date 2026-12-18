@@ -1,11 +1,16 @@
 """Run Claude Code (headless) on each task and save its patch as a SWE-bench prediction.
 
 For every task the script:
-1. checks out the project at the task's ``base_commit`` in a fresh work directory,
+1. checks out the project at the task's ``base_commit`` in a fresh work directory
+   that holds no later history, so the real fix is not sitting in ``git log``,
 2. runs ``claude -p`` with the issue text and lets it edit the code,
-3. saves ``git diff`` as the prediction, plus cost, turns and time in ``runs.jsonl``.
+3. saves ``git diff`` as the prediction, plus model, version, cost, turns and time
+   in ``runs.jsonl``.
 
-Already-finished tasks are skipped, so the script can be stopped and resumed.
+Finished tasks are skipped, so the script can be stopped and resumed. A run where
+Claude Code itself errors out and leaves no patch is not saved, so it is retried.
+
+Claude Code gets unrestricted Bash here. Run this in a throwaway VM or container.
 """
 
 from __future__ import annotations
@@ -53,17 +58,23 @@ def prepare_checkout(task: dict, cache: Path, workdir: Path) -> None:
     mirror = cache / task["repo"].replace("/", "__")
     if not mirror.exists():
         cache.mkdir(parents=True, exist_ok=True)
-        git(["clone", "--quiet", f"https://github.com/{task['repo']}.git", str(mirror)], cache)
+        url = f"https://github.com/{task['repo']}.git"
+        git(["clone", "--quiet", url, str(mirror.resolve())], cache)
     if workdir.exists():
         shutil.rmtree(workdir)
-    git(["clone", "--quiet", "--shared", str(mirror), str(workdir)], cache)
-    git(["checkout", "--quiet", task["base_commit"]], workdir)
+    # Fetch the one commit instead of cloning: a clone also carries the later fix.
+    workdir.mkdir(parents=True)
+    git(["init", "--quiet"], workdir)
+    git(["fetch", "--quiet", "--depth", "1", mirror.resolve().as_uri(), task["base_commit"]],
+        workdir)
+    git(["checkout", "--quiet", "--detach", "FETCH_HEAD"], workdir)
+    (workdir / ".git" / "FETCH_HEAD").unlink()  # names the mirror's path
 
 
 def collect_patch(workdir: Path, base_commit: str, exclude_tests: bool = True) -> str:
     git(["add", "-A"], workdir)
-    changed = git(["diff", "--cached", "--name-only", base_commit], workdir).split()
-    keep = [f for f in changed if not (exclude_tests and is_test_path(f))]
+    changed = git(["diff", "--cached", "--name-only", "-z", base_commit], workdir).split("\0")
+    keep = [f for f in changed if f and not (exclude_tests and is_test_path(f))]
     if not keep:
         return ""
     return git(["diff", "--cached", base_commit, "--", *keep], workdir)
@@ -86,16 +97,29 @@ def run_claude(prompt: str, workdir: Path, model: str | None, timeout: int) -> d
         status = "ok" if proc.returncode == 0 else f"exit_{proc.returncode}"
         out = proc.stdout
     except subprocess.TimeoutExpired as e:
-        status, out = "timeout", (e.stdout or b"").decode(errors="replace")
+        status, out = "timeout", e.stdout
     meta = {"status": status, "wall_seconds": round(time.monotonic() - start, 1)}
     try:
         data = json.loads(out)
         for key in ("total_cost_usd", "num_turns", "duration_ms", "is_error"):
             if key in data:
                 meta[key] = data[key]
-    except (json.JSONDecodeError, TypeError):
+        meta["models"] = sorted(data.get("modelUsage", {}))
+    except (json.JSONDecodeError, TypeError, AttributeError):
         pass
     return meta
+
+
+def claude_version() -> str:
+    return subprocess.run(
+        ["claude", "--version"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def should_retry(meta: dict, patch: str) -> bool:
+    """True when Claude Code failed (not signed in, API error) instead of finding no fix."""
+    failed = meta["status"].startswith("exit_") or meta.get("is_error", False)
+    return failed and not patch
 
 
 def load_done(path: Path) -> set[str]:
@@ -119,6 +143,7 @@ def main(argv: list[str] | None = None) -> None:
     done = load_done(preds_path)
     tasks = [json.loads(line) for line in args.tasks.read_text().splitlines() if line]
 
+    version = claude_version()
     for i, task in enumerate(tasks, 1):
         iid = task["instance_id"]
         if iid in done:
@@ -129,7 +154,10 @@ def main(argv: list[str] | None = None) -> None:
         prepare_checkout(task, args.work / "_cache", wd)
         meta = run_claude(PROMPT.format(**task), wd, args.model, args.timeout)
         patch = collect_patch(wd, task["base_commit"])
-        meta.update(instance_id=iid, patch_lines=patch.count("\n"))
+        if should_retry(meta, patch):
+            print(f"    Claude Code failed ({meta['status']}), not saved; rerun to retry")
+            continue
+        meta.update(instance_id=iid, claude_version=version, patch_lines=patch.count("\n"))
         with preds_path.open("a") as f:
             f.write(json.dumps(
                 {"instance_id": iid, "model_name_or_path": args.label, "model_patch": patch}

@@ -1,4 +1,4 @@
-from agent_eval.summarize import build_markdown, outcome_by_instance
+from agent_eval.summarize import build_markdown, cell, outcome_by_instance
 
 TASKS = [
     {"instance_id": "a", "repo": "r/one", "difficulty": "easy"},
@@ -38,3 +38,7 @@ def test_markdown_headline_and_tables():
 def test_markdown_handles_empty_inputs():
     md = build_markdown([], {}, [], {})
     assert "Resolved: 0 / 0 (n/a)" in md
+
+
+def test_cell_escapes_table_characters():
+    assert cell("uses a | b\nnot a or b") == "uses a \\| b not a or b"

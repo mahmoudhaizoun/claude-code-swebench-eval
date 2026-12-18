@@ -48,6 +48,11 @@ def pct(a: int, b: int) -> str:
     return f"{100 * a / b:.0f}%" if b else "n/a"
 
 
+def cell(text: str) -> str:
+    """Keep free text from breaking the Markdown table it goes into."""
+    return " ".join(text.split()).replace("|", "\\|")
+
+
 def build_markdown(
     tasks: list[dict], report: dict, runs: list[dict], notes: dict[str, dict]
 ) -> str:
@@ -106,7 +111,7 @@ def build_markdown(
             f"| {iid} | {t.get('repo', '')} | {t.get('difficulty', '')} "
             f"| {outcome.get(iid, 'not graded')} | {r.get('num_turns', '')} "
             f"| {f'${cost:.2f}' if isinstance(cost, (int, float)) else ''} "
-            f"| {notes.get(iid, {}).get('root_cause', '')} |"
+            f"| {cell(notes.get(iid, {}).get('root_cause') or '')} |"
         )
     return "\n".join(lines) + "\n"
 
