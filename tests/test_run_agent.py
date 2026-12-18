@@ -9,6 +9,7 @@ from agent_eval.run_agent import (
     load_done,
     main,
     prepare_checkout,
+    remove_container,
     restore_git,
     sandbox_prefix,
     save_git,
@@ -147,3 +148,16 @@ def test_git_config_written_by_the_agent_is_discarded(tmp_path):
     restore_git(work, saved)
     assert "+x = 1" in collect_patch(work, "HEAD")
     assert not (tmp_path / "escaped").exists()
+
+
+def test_run_stops_if_the_container_survives(tmp_path, monkeypatch):
+    docker = tmp_path / "docker"
+    docker.write_text('#!/bin/sh\n[ "$1" = ps ] && echo abc123\nexit 0\n')
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    with pytest.raises(RuntimeError):
+        remove_container("x", attempts=1)
+
+    docker.write_text("#!/bin/sh\nexit 1\n")  # docker itself is failing
+    with pytest.raises(subprocess.CalledProcessError):
+        remove_container("x", attempts=1)

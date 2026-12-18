@@ -117,6 +117,20 @@ def sandbox_prefix(workdir: Path, image: str, name: str) -> list[str]:
     ]
 
 
+def remove_container(name: str, attempts: int = 10) -> None:
+    """Remove the container and confirm it is gone, so nothing can still edit the checkout."""
+    for _ in range(attempts):
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
+        left = subprocess.run(
+            ["docker", "ps", "-aq", "--filter", f"name=^/{name}$"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        if not left:
+            return
+        time.sleep(1)
+    raise RuntimeError(f"container {name} is still running; stopping")
+
+
 def run_claude(
     prompt: str, workdir: Path, model: str | None, timeout: int, image: str | None
 ) -> dict:
@@ -139,9 +153,10 @@ def run_claude(
         status = "ok" if proc.returncode == 0 else f"exit_{proc.returncode}"
         out = proc.stdout
     except subprocess.TimeoutExpired as e:
-        if image:  # stopping the docker client does not stop the container
-            subprocess.run(["docker", "kill", container], capture_output=True, check=False)
         status, out = "timeout", e.stdout
+    finally:
+        if image:  # stopping the docker client does not stop the container
+            remove_container(container)
     meta = {"status": status, "wall_seconds": round(time.monotonic() - start, 1)}
     try:
         data = json.loads(out)
