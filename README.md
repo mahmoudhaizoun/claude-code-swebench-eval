@@ -49,7 +49,7 @@ because its options and report format change between versions.
 
 ### On GitHub
 
-The "Run evaluation" workflow does all of this on a GitHub runner, for up to 5 tasks. It only
+The "Run evaluation" workflow does all of this on a GitHub runner, for up to 20 tasks. It only
 starts by hand and needs an `ANTHROPIC_API_KEY` repository secret. The results are attached to
 the run for three days, and anyone signed in to GitHub can download them. Use a separate key with
 a low limit and delete it after the run.
