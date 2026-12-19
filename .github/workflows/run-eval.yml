@@ -66,16 +66,12 @@ jobs:
         if: always()
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: |
-          mkdir -p logs
-          if grep -rqF -e "$ANTHROPIC_API_KEY" -e "sk-ant-" results logs; then
-            echo "Found an API key in the results. Nothing uploaded; revoke the key."
-            exit 1
-          fi
+        run: python -m agent_eval.scan_key results logs
       - uses: actions/upload-artifact@v4
         if: always() && steps.scan.outcome == 'success'
         with:
           name: results
+          retention-days: 3
           path: |
             results/
             logs/
