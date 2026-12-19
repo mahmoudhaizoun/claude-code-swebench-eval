@@ -1,0 +1,81 @@
+name: Run evaluation
+
+# Started by hand only: it spends money on the API key.
+on:
+  workflow_dispatch:
+    inputs:
+      tasks:
+        description: Number of tasks
+        type: choice
+        options: ["1", "3", "5"]
+        default: "3"
+      model:
+        description: Model
+        type: choice
+        options: [claude-sonnet-5-5, claude-haiku-5-5, claude-opus-5-5]
+        default: claude-sonnet-5-5
+      max_usd:
+        description: Spending cap per task, in dollars
+        type: choice
+        options: ["1", "2", "5"]
+        default: "2"
+
+permissions:
+  contents: read
+
+concurrency: run-eval
+
+jobs:
+  run:
+    if: github.repository == 'mahmoudhaizoun/claude-code-swebench-eval'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      N: ${{ inputs.tasks }}
+      MODEL: ${{ inputs.model }}
+      MAX_USD: ${{ inputs.max_usd }}
+      WORKERS: "1"
+    steps:
+      - name: Check the API key is set
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: test -n "$ANTHROPIC_API_KEY" || { echo "Add the ANTHROPIC_API_KEY secret"; exit 1; }
+      - name: Free disk space for the SWE-bench images
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android \
+            /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: make install
+      - run: make select
+      - name: Run Claude Code in the sandbox
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: make run
+      - run: make grade
+      - run: make report
+      - run: cat results/RESULTS.md >> "$GITHUB_STEP_SUMMARY"
+      # Anyone can download artifacts of a public repo, and the agent had the key.
+      - name: Make sure the key is not in the results
+        id: scan
+        if: always()
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          mkdir -p logs
+          if grep -rqF -e "$ANTHROPIC_API_KEY" -e "sk-ant-" results logs; then
+            echo "Found an API key in the results. Nothing uploaded; revoke the key."
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.scan.outcome == 'success'
+        with:
+          name: results
+          path: |
+            results/
+            logs/

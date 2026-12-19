@@ -132,13 +132,19 @@ def remove_container(name: str, attempts: int = 10) -> None:
 
 
 def run_claude(
-    prompt: str, workdir: Path, model: str | None, timeout: int, image: str | None
+    prompt: str,
+    workdir: Path,
+    model: str | None,
+    timeout: int,
+    image: str | None,
+    max_usd: float,
 ) -> dict:
     cmd = [
         "claude", "-p", prompt,
         "--output-format", "json",
         "--permission-mode", "acceptEdits",
         "--allowedTools", "Read,Edit,Write,Glob,Grep,Bash",
+        "--max-budget-usd", str(max_usd),
     ]
     if model:
         cmd += ["--model", model]
@@ -196,6 +202,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--model", default=None, help="Claude model id; default is Claude Code's")
     p.add_argument("--label", default="claude-code", help="model_name_or_path in predictions")
     p.add_argument("--timeout", type=int, default=1800, help="seconds per task")
+    p.add_argument("--max-usd", type=float, default=5, help="spending cap per task")
     p.add_argument("--image", default="agent-eval-sandbox", help="Docker image for the agent")
     p.add_argument("--no-sandbox", action="store_true",
                    help="run directly on this machine (only inside a throwaway VM)")
@@ -220,7 +227,8 @@ def main(argv: list[str] | None = None) -> None:
         wd = args.work / iid
         prepare_checkout(task, args.work / "_cache", wd)
         saved = save_git(wd)
-        meta = run_claude(PROMPT.format(**task), wd, args.model, args.timeout, image)
+        prompt = PROMPT.format(**task)
+        meta = run_claude(prompt, wd, args.model, args.timeout, image, args.max_usd)
         restore_git(wd, saved)
         patch = collect_patch(wd, task["base_commit"])
         if should_retry(meta, patch):

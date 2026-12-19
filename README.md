@@ -44,8 +44,14 @@ make report         # writes results/RESULTS.md
 To change the model or the time limit, call the runner directly:
 `python -m agent_eval.run_agent --model <id> --timeout 1800`.
 
-`swebench` is pinned to 5.0.2 because that release moved the grading report, and `make report`
-depends on the new path.
+Each task stops after $5 of API use. Change that with `make run MAX_USD=2`. `swebench` is pinned
+because its options and report format change between versions.
+
+### On GitHub
+
+The "Run evaluation" workflow does all of this on a GitHub runner, for up to 5 tasks. It only
+starts by hand and needs an `ANTHROPIC_API_KEY` repository secret. The results are attached to
+the run as a download.
 
 ### Safety
 
