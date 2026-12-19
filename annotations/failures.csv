@@ -1,1 +1,2 @@
 instance_id,category,root_cause,notes
+django__django-13158,incomplete fix,"none() now empties the combined queries, but clone() still shares them, so calling none() also empties the original union",DRAFT - to be reviewed by Mahmoud. The reference fix has the same set_empty() change plus one line in clone() that copies combined_queries. test_union_none fails on its second assertion: the original union returns no rows. No other test broke.
