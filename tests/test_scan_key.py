@@ -16,6 +16,11 @@ RAW = KEY.encode()
     *(base64.b64encode(b"z" * n + RAW + b" tail").decode() for n in range(3)),
     *(base64.b64encode(b"z" * n + RAW).decode() for n in range(3)),
     json.dumps({"model_patch": f"+{KEY[:15]}\n+{KEY[15:]}\n"}),
+    json.dumps({"model_patch": "\r\n\t ".join(KEY)}),
+    json.dumps(json.dumps("\n".join(KEY))),
+    "-".join(KEY),
+    KEY[8:28],
+    "sk-ant-something-else",
 ])
 def test_finds_the_key(tmp_path, text):
     (tmp_path / "out.txt").write_text(text)
