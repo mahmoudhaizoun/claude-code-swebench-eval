@@ -4,7 +4,7 @@
 
 How often does Claude Code fix a real bug, and what goes wrong when it doesn't?
 
-This is a small harness for answering that. It samples tasks from
+To find out, this repo samples tasks from
 [SWE-bench Verified](https://www.swebench.com/) (GitHub issues from projects like django and
 sympy, screened by humans), runs [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
 on each one, and grades the patches with the projects' own tests.
@@ -20,12 +20,12 @@ seven patches with the official fixes and the test logs:
 | wrong location | 2 | the patch worked around the faulty code or changed a different module |
 | incomplete fix | 2 | the patch had part of the official fix and missed the rest |
 
-In the three environment failures the patch looks right, but that isn't proven. The next step is to
-run the official fixes on the same setup and see whether the same tests fail. They still count as
+The three environment patches look right to me, but I haven't proven it. For that I'd need to run
+the official fixes on the same setup and see if the same tests fail. Until then they count as
 failures in the 65%.
 
-Every task is in [`results/RESULTS.md`](results/RESULTS.md), and the reasoning for each failure is
-in [`annotations/failures.csv`](annotations/failures.csv).
+All 20 tasks are in [`results/RESULTS.md`](results/RESULTS.md). My notes on each failure are in
+[`annotations/failures.csv`](annotations/failures.csv).
 
 ## How it works
 
