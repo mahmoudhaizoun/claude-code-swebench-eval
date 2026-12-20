@@ -9,8 +9,23 @@ This is a small harness for answering that. It samples tasks from
 sympy, screened by humans), runs [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
 on each one, and grades the patches with the projects' own tests.
 
-**Status:** the harness is written and unit tested. The 20-task run has not been done yet, so
-there are no results to report.
+## Results
+
+Claude Code (Sonnet 5.5) fixed **13 of 20** bugs (65%) for $0.80 in total. I compared the other
+seven patches with the official fixes and the test logs:
+
+| category | tasks | what happened |
+|---|---|---|
+| environment | 3 | the tests hit certificate errors or a rate limit, or needed a constant the issue never mentions |
+| wrong location | 2 | the patch worked around the faulty code or changed a different module |
+| incomplete fix | 2 | the patch had part of the official fix and missed the rest |
+
+In the three environment failures the patch looks right, but that isn't proven. The next step is to
+run the official fixes on the same setup and see whether the same tests fail. They still count as
+failures in the 65%.
+
+Every task is in [`results/RESULTS.md`](results/RESULTS.md), and the reasoning for each failure is
+in [`annotations/failures.csv`](annotations/failures.csv).
 
 ## How it works
 
